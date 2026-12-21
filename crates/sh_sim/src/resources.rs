@@ -151,7 +151,8 @@ impl HarvestKind {
     //碰撞范围使用半开区间，低矮草本不阻挡行走。
     pub fn collision_offsets(self) -> Option<(IVec3, IVec3)> {
         match self {
-            HarvestKind::OakTree(_) => Some((IVec3::new(-2, 0, -2), IVec3::new(3, 12, 3))),
+            //树干和通行只占三格宽，树冠悬空部分不再扩大整棵树的碰撞体。
+            HarvestKind::OakTree(_) => Some((IVec3::new(-1, 0, -1), IVec3::new(2, 8, 2))),
             HarvestKind::BerryBush | HarvestKind::GiftBerry => Some((IVec3::new(-1, 0, -1), IVec3::new(1, 2, 1))),
             HarvestKind::Sugarbell | HarvestKind::Silkweed | Self::EvilRoot | Self::Bramble(_) => None,
             Self::Flora { collision, .. } | Self::Boulder { collision, .. } => collision.map(|b| {

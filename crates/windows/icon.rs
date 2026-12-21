@@ -14,8 +14,15 @@ pub fn main() {
         cmd.args(["/nologo", "/fo"]);
         (cmd, out.join("icon.res"))
     } else {
-        let mut cmd = Command::new("x86_64-w64-mingw32-windres");
-        cmd.args(["-O", "coff", "-o"]);
+        //部分 GNU 环境只带链接器而没有 windres；图标不是运行必需，缺失时跳过资源。
+        let windres = env::var("WINDRES").unwrap_or_else(|_| "x86_64-w64-mingw32-windres".to_owned());
+        if Command::new(&windres).arg("--version").output().is_err() {
+            println!("cargo:warning=未找到 {windres}，本次构建跳过程序图标资源");
+            return;
+        }
+        let mut cmd = Command::new(windres);
+        //Rust 的 GNU 自包含工具链没有 cpp，图标脚本本身不含宏，直接原样传给资源编译器。
+        cmd.args(["--preprocessor=cpp", "-O", "coff", "-o"]);
         (cmd, out.join("icon.o"))
     };
     let status = compiler.current_dir("../windows").arg(&resource).arg("icon.rc")

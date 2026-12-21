@@ -31,7 +31,7 @@ impl Preview {
             | AllowTraining { .. } | AllowTaming { .. } | SetWorkingFor { .. } => Self::Setting(cmd.clone()),
             CreateMiningRect { .. } | SubtractMiningVolume { .. } | CreateStockpileRect { .. }
             | CreateFarmRect { .. } | CreatePastureRect { .. } | CreateTrappingRect { .. }
-            | MarkHarvestRect { .. } | LootItemsRect { .. } | ClearItemsRect { .. }
+            | MarkHarvestRect { .. } | MarkHarvestSelection { .. } | LootItemsRect { .. } | ClearItemsRect { .. }
             | CancelAllTasksRect { .. } | ForageRect { .. } | SetPartyOrder { .. } => Self::Mark(cmd.clone()),
             _ => return None,
         })

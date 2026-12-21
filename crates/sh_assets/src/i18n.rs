@@ -173,11 +173,13 @@ impl I18nStore {
                 .or_else(|| if self.english_backup && self.active_code != "en" { lookup("en") } else { None })
                 .or_else(|| if include_chinese { lookup("zh-CN") } else { None })
         };
-        let mut entry = get(key)?;
+        //本体资源定义使用 i18n(stonehearth:...)，而基础词典按无命名空间的裸键保存。
+        let resolve = |key: &str| get(key).or_else(|| key.strip_prefix("stonehearth.").and_then(get));
+        let mut entry = resolve(key)?;
         for _ in 0..12 {
             let Some(alias) = entry.value.strip_prefix("i18n(").and_then(|v| v.strip_suffix(')')) else { break };
             if alias.contains(['(', ')', '|']) { break; }
-            entry = get(&alias.replace(':', "."))?;
+            entry = resolve(&alias.replace(':', "."))?;
         }
         Some(entry)
     }

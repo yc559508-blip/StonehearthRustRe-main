@@ -521,6 +521,9 @@ impl GameWorld {
             PlayerCommand::MarkHarvestRect { a, b } => {
                 self.mark_harvest_rect(sender, IVec2::from_array(a), IVec2::from_array(b));
             }
+            PlayerCommand::MarkHarvestSelection { a, b, node_ids } => {
+                self.mark_harvest_selection(sender, IVec2::from_array(a), IVec2::from_array(b), &node_ids);
+            }
             PlayerCommand::ForageRect { a, b, floor_y } => {
                 self.forage_rect(sender, IVec2::from_array(a), IVec2::from_array(b), floor_y);
             }

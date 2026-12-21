@@ -31,7 +31,7 @@ impl MapMarks {
             ForageRect { a, b, floor_y } => (a, b, Some(floor_y), [224, 224, 0]),
             CreatePastureRect { a, b } => (a, b, None, PASTURE),
             CreateTrappingRect { a, b } => (a, b, None, TRAP),
-            MarkHarvestRect { a, b } => (a, b, None, [0, 255, 0]),
+            MarkHarvestRect { a, b } | MarkHarvestSelection { a, b, .. } => (a, b, None, [0, 255, 0]),
             LootItemsRect { a, b } => (a, b, None, [255, 235, 0]),
             ClearItemsRect { a, b, floor_y, .. } => (a, b, Some(floor_y), [188, 52, 43]),
             CancelAllTasksRect { a, b } => (a, b, None, [180, 180, 180]),

@@ -8,6 +8,8 @@ use super::{GpuMesh, ModelCache, harvest_bucket};
 pub(super) struct Landscape {
     key: Option<(BiomeKind, Season)>,
     meshes: Vec<Option<Arc<GpuMesh>>>,
+    //与 meshes 同索引的源模型路径，拾取必须跟随当前实际显示的季节批次。
+    paths: Vec<Option<String>>,
     previous: Vec<usize>,
     revision: u64,
     threshold: u32,
@@ -19,7 +21,7 @@ pub(super) struct Landscape {
 impl Landscape {
     //切换地图前也保留各基础批次，供鼠标命中查询。
     pub(super) fn new(count: usize) -> Self {
-        Self { key: None, meshes: vec![None; count], previous: (0..count).collect(),
+        Self { key: None, meshes: vec![None; count], paths: vec![None; count], previous: (0..count).collect(),
             revision: 0, threshold: u32::MAX, seed: 0, progress: 0.0, colors: [[0.0; 4]; 6] }
     }
 
@@ -77,6 +79,7 @@ impl ModelCache {
         self.landscape.key = Some((biome, season));
         self.landscape.revision = self.landscape.revision.wrapping_add(1);
         self.landscape.meshes.truncate(self.harvest_models.len());
+        self.landscape.paths.truncate(self.harvest_models.len());
         for i in 0..self.harvest_models.len() {
             let (kind, depleted) = self.harvest_models[i];
             let entity = kind.landscape(&assets.resources, biome);
@@ -92,10 +95,12 @@ impl ModelCache {
             let current = path(season);
             let previous = path(last);
             self.landscape.meshes[i] = current.and_then(|p| self.landscape_mesh(device, assets, p));
+            self.landscape.paths[i] = current.map(str::to_owned);
             self.landscape.previous[i] = i;
             if previous != current && let Some(mesh) = previous.and_then(|p| self.landscape_mesh(device, assets, p)) {
                 self.landscape.previous[i] = self.landscape.meshes.len();
                 self.landscape.meshes.push(Some(mesh));
+                self.landscape.paths.push(previous.map(str::to_owned));
             }
         }
     }
@@ -128,6 +133,11 @@ impl ModelCache {
     //选取与绘制使用同一棵树的换季进度。
     pub fn harvest_mesh(&self, node: &HarvestNode) -> &GpuMesh {
         self.harvest_batch_mesh(self.landscape.batch(node))
+    }
+
+    //返回绘制批次对应的源模型，拾取和可见模型共用同一季节过渡选择。
+    pub fn harvest_path(&self, node: &HarvestNode) -> Option<&str> {
+        self.landscape.paths.get(self.landscape.batch(node)).and_then(|path| path.as_deref())
     }
 
     //批次包含所有有可见差异的上季模型。

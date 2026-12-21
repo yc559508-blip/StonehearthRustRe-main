@@ -50,6 +50,12 @@ impl Display {
         .map_err(|e| lang::trf("client.renderer.request_vulkan_logic_device_failed", &[format_args!("{e}")]))?;
 
         let caps = surface.get_capabilities(&adapter);
+        //优先使用单帧队列的 Mailbox（不撕裂且延迟低于 FIFO）；驱动不支持时退回标准 FIFO。
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else {
+            wgpu::PresentMode::Fifo
+        };
         let output_format = caps
             .formats
             .iter()
@@ -62,11 +68,11 @@ impl Display {
             format: output_format,
             width: size.width.max(1),
             height: size.height.max(1),
-            //使用 FIFO 垂直同步，避免窗口合成时闪屏。
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            //只保留一张待呈现画面，减少镜头移动时的呈现延迟和画面错位。
+            desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &config);
         let egui_renderer = egui_wgpu::Renderer::new(&device, output_format, None, 1, false);

@@ -780,7 +780,8 @@ pub fn build_ui(
                     format!("{}，{body}", settings.rotation_hint()),
                 ToolMode::MineCustom => lang::trf("ui.commands.shift_wheel_adjusts_width_alt", &[format_args!("{}", key(Hold::MineWidth)),
                     format_args!("{}", key(Hold::MineDepth)), format_args!("{}", key(Hold::SubtractMine))]),
-                ToolMode::MineTunnel => lang::trf("ui.commands.hold_ctrl_subtract_right_click", &[format_args!("{}", key(Hold::SubtractMine))]),
+                ToolMode::MineTunnel => lang::trf("ui.commands.hold_ctrl_subtract_right_click", &[format_args!("{}", key(Hold::SubtractMine)),
+                    format_args!("{}", key(Hold::MineDepth))]),
                 ToolMode::PartyAttack => lang::trf("ui.commands.shift_click_building_clear_entire", &[format_args!("{}", key(Hold::AttackGroup))]),
                 _ => body.to_owned(),
             };

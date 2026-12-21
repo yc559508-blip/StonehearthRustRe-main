@@ -120,6 +120,28 @@ pub struct CitizenTemplate {
 }
 
 //同一种资源的满株和空株分别合批。氏族赠送的植物不随本地群系替换。
+const CAMP_BANNER_PATHS: [[&str; 4]; 3] = [
+    [
+        "stonehearth/entities/gizmos/camp_standard/camp_standard.qb",
+        "stonehearth/entities/gizmos/town_banner_nature/town_banner_nature.qb",
+        "stonehearth/entities/gizmos/town_banner_might/town_banner_might.qb",
+        "stonehearth/entities/gizmos/town_banner_guardian/town_banner_guardian.qb",
+    ],
+    [
+        "rayyas_children/entities/gizmos/rc_camp_standard/rc_camp_standard.qb",
+        "rayyas_children/entities/gizmos/rc_town_banner_nature/rc_town_banner_nature.qb",
+        "rayyas_children/entities/gizmos/rc_town_banner_might/rc_town_banner_might.qb",
+        "rayyas_children/entities/gizmos/rc_town_banner_guardian/rc_town_banner_guardian.qb",
+    ],
+    [
+        "northern_alliance/entities/gizmos/na_camp_standard/na_camp_standard.qb",
+        "northern_alliance/entities/gizmos/na_town_banner_nature/na_town_banner_nature.qb",
+        "northern_alliance/entities/gizmos/na_town_banner_might/na_town_banner_might.qb",
+        "northern_alliance/entities/gizmos/na_town_banner_guardian/na_town_banner_guardian.qb",
+    ],
+];
+const CAMP_FIREPIT_PATH: &str = "stonehearth/entities/decoration/firepit/firepit.qb";
+
 pub const HARVEST_MODELS: [(HarvestKind, bool); 17] = [
     (HarvestKind::OakTree(0), false), (HarvestKind::OakTree(1), false), (HarvestKind::OakTree(2), false),
     (HarvestKind::BerryBush, false), (HarvestKind::BerryBush, true),
@@ -152,10 +174,13 @@ pub struct ModelCache {
     pub camp_standard: GpuMesh,
     //三大派系各自对应的基础营地旗帜与 3 种升级建城旗帜（[kingdom][0=营地旗,1=活力,2=力量,3=巧思]）。
     camp_banners: [[Option<GpuMesh>; 4]; 3],
+    camp_banner_paths: [[&'static str; 4]; 3],
     custom_camps: Vec<Option<([Option<GpuMesh>; 4], GpuMesh)>>,
+    custom_camp_paths: Vec<Option<([Option<String>; 4], String)>>,
     //4 支战斗小队的 3D 战术旗帜模型（party_command_marker_1..4.qb）。
     party_banners: [Option<GpuMesh>; 4],
     pub firepit: GpuMesh,
+    firepit_path: &'static str,
     pub oak_trees: HashMap<(Season, u8), GpuMesh>,
     harvest_models: Vec<(HarvestKind, bool)>,
     landscape: landscape::Landscape,
@@ -209,40 +234,26 @@ impl ModelCache {
             "stonehearth/entities/gizmos/camp_standard/camp_standard.qb",
             "camp_standard",
         )?;
-        let banner_paths: [[&str; 4]; 3] = [
-            [
-                "stonehearth/entities/gizmos/camp_standard/camp_standard.qb",
-                "stonehearth/entities/gizmos/town_banner_nature/town_banner_nature.qb",
-                "stonehearth/entities/gizmos/town_banner_might/town_banner_might.qb",
-                "stonehearth/entities/gizmos/town_banner_guardian/town_banner_guardian.qb",
-            ],
-            [
-                "rayyas_children/entities/gizmos/rc_camp_standard/rc_camp_standard.qb",
-                "rayyas_children/entities/gizmos/rc_town_banner_nature/rc_town_banner_nature.qb",
-                "rayyas_children/entities/gizmos/rc_town_banner_might/rc_town_banner_might.qb",
-                "rayyas_children/entities/gizmos/rc_town_banner_guardian/rc_town_banner_guardian.qb",
-            ],
-            [
-                "northern_alliance/entities/gizmos/na_camp_standard/na_camp_standard.qb",
-                "northern_alliance/entities/gizmos/na_town_banner_nature/na_town_banner_nature.qb",
-                "northern_alliance/entities/gizmos/na_town_banner_might/na_town_banner_might.qb",
-                "northern_alliance/entities/gizmos/na_town_banner_guardian/na_town_banner_guardian.qb",
-            ],
-        ];
         let camp_banners: [[Option<GpuMesh>; 4]; 3] = std::array::from_fn(|ki| {
             std::array::from_fn(|bi| {
-                load_static_qb_mesh(device, assets, banner_paths[ki][bi], &format!("banner_{ki}_{bi}")).ok()
+                load_static_qb_mesh(device, assets, CAMP_BANNER_PATHS[ki][bi], &format!("banner_{ki}_{bi}")).ok()
             })
         });
         let mut custom_camps = Vec::new();
+        let mut custom_camp_paths = Vec::new();
         for kingdom in &assets.vanilla.kingdoms {
-            let Some(camp) = &kingdom.camp_models else { custom_camps.push(None); continue };
+            let Some(camp) = &kingdom.camp_models else {
+                custom_camps.push(None);
+                custom_camp_paths.push(None);
+                continue;
+            };
             let mut banners = std::array::from_fn(|_| None);
             for (slot, path) in banners.iter_mut().zip(&camp.banners) {
                 if let Some(path) = path { *slot = Some(load_static_qb_mesh(device, assets, path, path)?); }
             }
             let firepit = load_static_qb_mesh(device, assets, &camp.firepit, &camp.firepit)?;
             custom_camps.push(Some((banners, firepit)));
+            custom_camp_paths.push(Some((camp.banners.clone(), camp.firepit.clone())));
         }
         let party_banner_paths = [
             "stonehearth/entities/gizmos/party_command_marker/party_command_marker_1.qb",
@@ -256,7 +267,7 @@ impl ModelCache {
         let firepit = load_static_qb_mesh(
             device,
             assets,
-            "stonehearth/entities/decoration/firepit/firepit.qb",
+            CAMP_FIREPIT_PATH,
             "firepit",
         )?;
 
@@ -648,9 +659,12 @@ impl ModelCache {
                 .map(|m| mount::MountRig::load(device, assets, m)).transpose()).collect::<Result<_, _>>()?,
             camp_standard,
             camp_banners,
+            camp_banner_paths: CAMP_BANNER_PATHS,
             custom_camps,
+            custom_camp_paths,
             party_banners,
             firepit,
+            firepit_path: CAMP_FIREPIT_PATH,
             oak_trees,
             landscape: landscape::Landscape::new(harvest_models.len()),
             harvest_models,
@@ -790,6 +804,37 @@ impl ModelCache {
             Some(uri) => self.entity_mesh(uri),
             None => Some(self.prop_mesh(prop.kind, world.player_kingdom(prop.owner),
                 world.players.iter().find(|p| p.player_id == prop.owner).and_then(|p| p.kingdom_profile), world.displayed_banner(prop.owner))),
+        }
+    }
+
+    //返回营地模型路径及是否为居中网格，拾取与 camp_mesh 使用同一套派系/升级选择。
+    pub(crate) fn camp_model_path(&self, world: &sh_sim::GameWorld, prop: &sh_sim::WorldProp) -> Option<(String, bool)> {
+        if let Some(uri) = &prop.hearth_uri {
+            return Some((uri.clone(), true));
+        }
+        let buff = match world.displayed_banner(prop.owner) {
+            TownBannerBuff::None => 0,
+            TownBannerBuff::Vitality => 1,
+            TownBannerBuff::Strength => 2,
+            TownBannerBuff::Cunning => 3,
+        };
+        let profile = world.players.iter()
+            .find(|p| p.player_id == prop.owner)
+            .and_then(|p| p.kingdom_profile);
+        if let Some(Some((banners, firepit))) = profile.and_then(|slot| self.custom_camp_paths.get(slot as usize)) {
+            return match prop.kind {
+                PropKind::CampStandard => banners[buff].clone().map(|path| (path, false)),
+                PropKind::Firepit => Some((firepit.clone(), false)),
+            };
+        }
+        let kingdom = match world.player_kingdom(prop.owner) {
+            KingdomKind::Ascendancy => 0,
+            KingdomKind::RayyasChildren => 1,
+            KingdomKind::NorthernAlliance => 2,
+        };
+        match prop.kind {
+            PropKind::CampStandard => Some((self.camp_banner_paths[kingdom][buff].to_owned(), false)),
+            PropKind::Firepit => Some((self.firepit_path.to_owned(), false)),
         }
     }
 

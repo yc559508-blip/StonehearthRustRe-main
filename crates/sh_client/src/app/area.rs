@@ -73,11 +73,15 @@ impl RunningState {
             low = start.y.div_euclid(height) * height;
             high = low + height - 1;
             if normal.y == 0 || start.y != high { high -= 1; }
+            //隧道的默认落点是整层顶面；Alt+滚轮按单格移动整层，避免只能四格一跳。
+            low += self.mine_vertical_offset;
+            high += self.mine_vertical_offset;
         } else if self.tool == ToolMode::MineCustom {
             let limit = self.world.resources.construction_rules().mine_max_length;
             let width = self.mine_brush_width.min(limit);
             let depth = self.ui_state.mine_custom_depth;
             high += if normal.y == 0 { (depth - 1) / 2 } else { 0 };
+            high += self.mine_vertical_offset;
             low = high - depth + 1;
             for (axis, face) in [normal.x, normal.z].into_iter().enumerate() {
                 let n = ((max[axis] - min[axis] + width) / width).min(limit / width) * width;
@@ -136,6 +140,23 @@ impl RunningState {
                     }
                 }
             }
+        }
+        //采集框只覆盖当前被点中的那层实体地面，越过崖沿的空白格不参与框选。
+        if self.tool == ToolMode::Harvest {
+            let plane = start.y;
+            let mut lo = IVec2::MAX;
+            let mut hi = IVec2::MIN;
+            for z in min.y..=max.y {
+                for x in min.x..=max.x {
+                    if self.world.terrain.surface_y(x, z) == Some(plane) {
+                        lo = lo.min(IVec2::new(x, z));
+                        hi = hi.max(IVec2::new(x, z));
+                    }
+                }
+            }
+            if lo.cmpgt(hi).any() { return None; }
+            min = lo;
+            max = hi;
         }
         let forward = a.cmple(b);
         Some(MapArea {

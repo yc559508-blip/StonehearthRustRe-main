@@ -1,8 +1,10 @@
 use sh_assets::i18n::ExpectText as _;
 use crate::ui::SelectedTarget;
-use glam::{IVec3, Vec3};
+use glam::{IVec2, IVec3, Mat4, Quat, Vec3};
 use sh_assets::AssetDatabase;
 use sh_sim::{HarvestKind, VoxelRayHit};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 //按飞行伙伴当前姿态逐段拾取，收翼、转头和摆尾都沿用绘制矩阵。
 pub(super) fn mount_hit(models: &crate::model_cache::ModelCache, world: &sh_sim::GameWorld,
@@ -19,6 +21,52 @@ pub(super) fn mount_hit(models: &crate::model_cache::ModelCache, world: &sh_sim:
 }
 
 impl super::RunningState {
+    //按框选的 XZ 范围收集真正可见的采集点；遮挡射线与鼠标拾取共用同一套地形视图。
+    pub(super) fn harvest_nodes_visible_in_rect(&self, a: IVec2, b: IVec2, plane_y: i32) -> Vec<u32> {
+        let min_x = a.x.min(b.x);
+        let max_x = a.x.max(b.x);
+        let min_z = a.y.min(b.y);
+        let max_z = a.y.max(b.y);
+        let eye = self.camera.eye_position();
+        let visible = |node: &sh_sim::HarvestNode| -> bool {
+            if !self.renderer.mining_cut.entity_visible(node.cell) { return false; }
+            let mut points = Vec::with_capacity(4);
+            points.push(node.pos + Vec3::Y * 0.35);
+            points.push(node.pos + Vec3::Y * (0.7 + node.scale).max(0.7));
+            points.push(node.pos + Vec3::Y * (1.5 + node.scale * 1.5).max(1.5));
+            if matches!(node.kind, HarvestKind::OakTree(_)) {
+                points.push(node.pos + Vec3::Y * (7.0 * node.scale).max(2.0));
+            }
+            points.iter().any(|&point| {
+                let delta = point - eye;
+                let distance = delta.length();
+                if distance <= 0.75 { return true; }
+                let direction = delta / distance;
+                match self.world.terrain.raycast_visible(
+                    eye,
+                    direction,
+                    distance - 0.35,
+                    |cell| self.renderer.mining_cut.hidden_for_pointer(cell, false),
+                    |cell| self.renderer.building_cut.hidden(&self.world, cell),
+                ) {
+                    None => true,
+                    Some(hit) => hit.distance >= distance - 0.6,
+                }
+            })
+        };
+        self.world.harvest_nodes.iter()
+            .filter(|node| {
+                node.can_harvest(&self.world.resources)
+                    && node.harvest_owner.is_none()
+                    && node.cell.y == plane_y + 1
+                    && node.cell.x >= min_x && node.cell.x <= max_x
+                    && node.cell.z >= min_z && node.cell.z <= max_z
+                    && visible(node)
+            })
+            .map(|node| node.id)
+            .collect()
+    }
+
     //离开视野时取消追踪，认领和放归时保留同一个体的选中框。
     pub(super) fn sync_selected_unit(&mut self) {
         let id = match self.selected {
@@ -227,7 +275,25 @@ pub(super) fn pick_world_target(
         if !renderer.mining_cut.entity_visible(prop.pos.floor().as_ivec3()) { continue; }
         let Some(mesh) = models.camp_mesh(world, prop) else { continue };
         let inv = glam::Quat::from_rotation_y(-prop.yaw);
-        let hit = ray_box_hit(inv * (origin - prop.pos), inv * dir, mesh.model_min * prop.scale, mesh.model_max * prop.scale);
+        let legacy = ray_box_hit(inv * (origin - prop.pos), inv * dir,
+            mesh.model_min * prop.scale, mesh.model_max * prop.scale);
+        let hit = if let Some((path, centered)) = models.camp_model_path(world, prop) {
+            let scale = prop.scale.max(0.01);
+            let transform = Mat4::from_scale_rotation_translation(
+                Vec3::splat(scale), Quat::from_rotation_y(prop.yaw), prop.pos);
+            let ray = if centered {
+                ray_centered_model(assets, &path, origin, dir, transform, scale)
+            } else {
+                ray_raw_model(assets, &path, origin, dir, transform, scale)
+            };
+            match ray {
+                TreeRay::Hit(distance) => Some(distance),
+                TreeRay::Miss => None,
+                TreeRay::Unavailable => legacy,
+            }
+        } else {
+            legacy
+        };
         consider(SelectedTarget::CampProp(prop.id), hit);
     }
     for lad in &world.standalone_ladders {
@@ -239,27 +305,17 @@ pub(super) fn pick_world_target(
     for index in renderer.scene.nodes.ray_candidates(within_ray) {
         let node = &world.harvest_nodes[index];
         if !renderer.mining_cut.entity_visible(node.cell) { continue; }
-        let hit = match node.kind {
-            HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } => {
-                let mesh = models.harvest_mesh(node);
-                let inv = glam::Quat::from_rotation_y(-node.yaw);
-                ray_box_hit(inv * (origin - node.pos), inv * dir, mesh.model_min * node.scale, mesh.model_max * node.scale)
-            }
-            HarvestKind::OakTree(_) => {
-                let crown = node.pos + Vec3::Y * (7.0 * node.scale);
-                let foliage = ray_sphere_hit(origin, dir, crown, 5.2 * node.scale);
-                let trunk = node
-                    .collision_bounds()
-                    .and_then(|(min, max)| ray_box_hit(origin, dir, min.as_vec3(), max.as_vec3()));
-                foliage.into_iter().chain(trunk).reduce(f32::min)
-            }
-            HarvestKind::EvilRoot | HarvestKind::Bramble(3..) => ray_sphere_hit(origin, dir, node.pos + Vec3::Y * 1.4, 1.8),
-            HarvestKind::Bramble(_) | HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell => ray_sphere_hit(origin, dir, node.pos + Vec3::Y * 1.1, 1.3),
-            HarvestKind::Silkweed => ray_sphere_hit(origin, dir, node.pos + Vec3::Y, 1.0),
+        let (hit, model_unavailable) = match ray_centered_harvest(assets, models, node, origin, dir) {
+            TreeRay::Hit(distance) => (Some(distance), false),
+            TreeRay::Miss => (None, false),
+            //只有模型确实加载失败时才退回近似拾取，不能在体素射线未命中时兜底。
+            TreeRay::Unavailable => (fallback_harvest_hit(models, node, origin, dir), true),
         };
-        //矮草和采空后的残株也可点击根部所在的地格，优先命中前方的实际模型。
+        //正常显示的植株只按实际体素命中，不再把整格地面都算成可点击范围。
+        //模型缺失或采空后的残株才退回根部所在的地格，避免完全选不到。
         let root = ground.filter(|g| g.normal == IVec3::Y && g.cell + IVec3::Y == node.cell
             && matches!(node.kind, HarvestKind::Flora { tree: false, .. })
+            && (model_unavailable || node.depleted)
             && world.farm_zone_at(node.cell).is_none()).map(|g| g.distance);
         consider(SelectedTarget::HarvestNode(node.id), hit.or(root));
     }
@@ -268,10 +324,25 @@ pub(super) fn pick_world_target(
         let drop = &world.dropped_items[index];
         if !renderer.mining_cut.entity_visible(drop.cell) { continue; }
         let def = world.resources.get(drop.kind);
-        let mesh = models.resource_mesh(drop.kind);
-        let min = drop.pos + mesh.model_min * def.iconic_scale;
-        let max = (drop.pos + mesh.model_max * def.iconic_scale).max(min + Vec3::splat(0.45));
-        consider(SelectedTarget::DroppedItem(drop.id), ray_box_hit(origin, dir, min, max));
+        let path = world.decay_stage(drop.kind, drop.food)
+            .and_then(|stage| stage.model.as_deref())
+            .unwrap_or(def.qb_path.as_str());
+        let transform = Mat4::from_translation(drop.pos) * Mat4::from_scale(Vec3::splat(def.iconic_scale));
+        let hit = match if path.is_empty() {
+            TreeRay::Unavailable
+        } else {
+            ray_raw_model(assets, path, origin, dir, transform, def.iconic_scale)
+        } {
+            TreeRay::Hit(distance) => Some(distance),
+            TreeRay::Miss => None,
+            TreeRay::Unavailable => {
+                let mesh = models.resource_mesh(drop.kind);
+                let min = drop.pos + mesh.model_min * def.iconic_scale;
+                let max = (drop.pos + mesh.model_max * def.iconic_scale).max(min + Vec3::splat(0.45));
+                ray_box_hit(origin, dir, min, max)
+            }
+        };
+        consider(SelectedTarget::DroppedItem(drop.id), hit);
     }
     for index in renderer.scene.furniture.ray_candidates(within_ray) {
         let furniture = &world.furniture[index];
@@ -295,10 +366,24 @@ pub(super) fn pick_world_target(
         }
         let Some(spec) = entry.resource_id.and_then(|id| world.resources.get(id).meta.furniture.as_ref()) else { continue };
         let degrees = (furniture.yaw / std::f32::consts::FRAC_PI_2).round() as i32 * 90;
-        for (lo, hi) in spec.rotated_regions(degrees) {
-            let hit = ray_box_hit(origin, dir, (furniture.cell + lo).as_vec3(), (furniture.cell + hi).as_vec3());
-            consider(SelectedTarget::Furniture(furniture.id), hit);
-        }
+        let legacy_hit = spec.rotated_regions(degrees)
+            .filter_map(|(lo, hi)| ray_box_hit(origin, dir, (furniture.cell + lo).as_vec3(), (furniture.cell + hi).as_vec3()))
+            .min_by(f32::total_cmp);
+        //动态家具、门窗和机关走骨架/部件，不拿静态 QB 近似；普通静态家具逐体素判定。
+        let dynamic = spec.is_portal || spec.door.is_some() || spec.workshop.is_some()
+            || entry.resource_id.and_then(|id| assets.resources.get(id).meta.siege_gizmo.as_ref()).is_some();
+        let hit = if !dynamic && !entry.qb_path.is_empty() && !entry.qb_path.contains('#') {
+            let pos = world.resources.fixture_position(&furniture.uri, furniture.pos, furniture.yaw);
+            let transform = crate::model_cache::fixture_transform(Some(entry), pos, furniture.yaw);
+            match ray_centered_model(assets, &entry.qb_path, origin, dir, transform, entry.scale) {
+                TreeRay::Hit(distance) => Some(distance),
+                TreeRay::Miss => None,
+                TreeRay::Unavailable => legacy_hit,
+            }
+        } else {
+            legacy_hit
+        };
+        consider(SelectedTarget::Furniture(furniture.id), hit);
     }
 
     //未安装的配件按实际显示的碰撞区选中蓝图，纯家具组合也能改图或开工。
@@ -411,6 +496,153 @@ pub(super) fn ray_box_hit(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Opti
         }
     }
     Some(enter)
+}
+
+//所有静态模型的点击判定都按实际 QB 体素逐格求交，避免包围盒的空角落仍能选中模型。
+static QB_MODELS: OnceLock<Mutex<HashMap<String, Option<Arc<sh_assets::qb::QbModel>>>>> = OnceLock::new();
+
+fn qb_model(assets: &AssetDatabase, path: &str) -> Option<Arc<sh_assets::qb::QbModel>> {
+    let cache = QB_MODELS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut entries = cache.lock().ok()?;
+    if let Some(entry) = entries.get(path) { return entry.clone(); }
+    let model = assets.load_qb(path).ok().map(Arc::new);
+    entries.insert(path.to_owned(), model.clone());
+    model
+}
+
+//返回原始 QB 坐标中所有非空体素的包围盒。
+fn qb_bounds(model: &sh_assets::qb::QbModel) -> Option<(Vec3, Vec3)> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for matrix in &model.matrices {
+        for qz in 0..matrix.size[2] {
+            for qy in 0..matrix.size[1] {
+                for qx in 0..matrix.size[0] {
+                    if matrix.get(qx, qy, qz)[3] == 0 { continue; }
+                    let x = matrix.pos.x as f32 + qx as f32;
+                    let y = matrix.pos.y as f32 + qy as f32;
+                    let z = -(matrix.pos.z + qz as i32 + 1) as f32;
+                    min = min.min(Vec3::new(x, y, z));
+                    max = max.max(Vec3::new(x + 1.0, y + 1.0, z + 1.0));
+                }
+            }
+        }
+    }
+    min.is_finite().then_some((min, max))
+}
+
+enum TreeRay {
+    Hit(f32),
+    Miss,
+    Unavailable,
+}
+
+//按体素求交。transform 是模型绘制时的 T*R*S，pivot 是模型网格相对原始 QB 坐标的中心化偏移。
+fn ray_qb_voxels(
+    model: &sh_assets::qb::QbModel,
+    origin: Vec3,
+    dir: Vec3,
+    transform: Mat4,
+    pivot: Vec3,
+    scale: f32,
+) -> Option<f32> {
+    let inv = transform.inverse();
+    let local_origin = inv.transform_point3(origin);
+    let local_dir = inv.transform_vector3(dir).normalize_or_zero();
+    if local_dir.length_squared() <= 1e-6 { return None; }
+    let mut nearest = f32::INFINITY;
+    for matrix in &model.matrices {
+        for qz in 0..matrix.size[2] {
+            for qy in 0..matrix.size[1] {
+                for qx in 0..matrix.size[0] {
+                    if matrix.get(qx, qy, qz)[3] == 0 { continue; }
+                    let lo = Vec3::new(
+                        matrix.pos.x as f32 + qx as f32,
+                        matrix.pos.y as f32 + qy as f32,
+                        -(matrix.pos.z + qz as i32 + 1) as f32,
+                    ) - pivot;
+                    if let Some(distance) = ray_box_hit(local_origin, local_dir, lo, lo + Vec3::ONE) {
+                        nearest = nearest.min(distance);
+                    }
+                }
+            }
+        }
+    }
+    nearest.is_finite().then_some(nearest * scale)
+}
+
+//采集模型由 load_centered_qb_mesh 居中：水平中心为原点，底面贴 y=0。
+fn ray_centered_harvest(
+    assets: &AssetDatabase,
+    models: &crate::model_cache::ModelCache,
+    node: &sh_sim::HarvestNode,
+    origin: Vec3,
+    dir: Vec3,
+) -> TreeRay {
+    let Some(path) = models.harvest_path(node) else { return TreeRay::Unavailable; };
+    let scale = node.scale.max(0.01);
+    let transform = Mat4::from_scale_rotation_translation(
+        Vec3::splat(scale),
+        Quat::from_rotation_y(node.yaw),
+        node.pos,
+    );
+    ray_centered_model(assets, path, origin, dir, transform, scale)
+}
+
+//居中的静态模型：按模型包围盒中心化后再逐体素求交。
+fn ray_centered_model(
+    assets: &AssetDatabase,
+    path: &str,
+    origin: Vec3,
+    dir: Vec3,
+    transform: Mat4,
+    scale: f32,
+) -> TreeRay {
+    let Some(model) = qb_model(assets, path) else { return TreeRay::Unavailable; };
+    let Some((min, max)) = qb_bounds(&model) else { return TreeRay::Unavailable; };
+    let pivot = Vec3::new((min.x + max.x) * 0.5, min.y, (min.z + max.z) * 0.5);
+    match ray_qb_voxels(&model, origin, dir, transform, pivot, scale) {
+        Some(distance) => TreeRay::Hit(distance),
+        None => TreeRay::Miss,
+    }
+}
+
+//非居中的静态模型（地面物品、建筑部件）直接用原始 QB 坐标。
+fn ray_raw_model(
+    assets: &AssetDatabase,
+    path: &str,
+    origin: Vec3,
+    dir: Vec3,
+    transform: Mat4,
+    scale: f32,
+) -> TreeRay {
+    let Some(model) = qb_model(assets, path) else { return TreeRay::Unavailable; };
+    match ray_qb_voxels(&model, origin, dir, transform, Vec3::ZERO, scale) {
+        Some(distance) => TreeRay::Hit(distance),
+        None => TreeRay::Miss,
+    }
+}
+
+//模型无法加载时保留旧的近似拾取，避免整类对象完全不可点击。
+fn fallback_harvest_hit(
+    models: &crate::model_cache::ModelCache,
+    node: &sh_sim::HarvestNode,
+    origin: Vec3,
+    dir: Vec3,
+) -> Option<f32> {
+    match node.kind {
+        HarvestKind::Flora { .. } | HarvestKind::Boulder { .. } | HarvestKind::OakTree(_) => {
+            let mesh = models.harvest_mesh(node);
+            let inv = Quat::from_rotation_y(-node.yaw);
+            ray_box_hit(inv * (origin - node.pos), inv * dir,
+                mesh.model_min * node.scale, mesh.model_max * node.scale)
+        }
+        HarvestKind::EvilRoot | HarvestKind::Bramble(3..) =>
+            ray_sphere_hit(origin, dir, node.pos + Vec3::Y * 1.4, 1.8),
+        HarvestKind::Bramble(_) | HarvestKind::BerryBush | HarvestKind::GiftBerry | HarvestKind::Sugarbell =>
+            ray_sphere_hit(origin, dir, node.pos + Vec3::Y * 1.1, 1.3),
+        HarvestKind::Silkweed => ray_sphere_hit(origin, dir, node.pos + Vec3::Y, 1.0),
+    }
 }
 
 //取射线进入拾取球的表面距离。

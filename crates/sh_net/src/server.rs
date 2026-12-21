@@ -160,7 +160,8 @@ impl HostNetworkServer {
                     PlayerCommand::CraftQueueOp { .. } | PlayerCommand::CraftQueuePlaceAt { .. }
                     | PlayerCommand::SetCraftOrderPaused { .. }
                     | PlayerCommand::CreateMiningRect { .. } | PlayerCommand::SubtractMiningVolume { .. }
-                    | PlayerCommand::MarkHarvestRect { .. } | PlayerCommand::CreateStockpileRect { .. }
+                    | PlayerCommand::MarkHarvestRect { .. } | PlayerCommand::MarkHarvestSelection { .. }
+                    | PlayerCommand::CreateStockpileRect { .. }
                     | PlayerCommand::CreateFarmRect { .. } | PlayerCommand::SetZoneConfig { .. }
                     | PlayerCommand::LinkStorage { .. }
                     | PlayerCommand::CancelPlacement { .. }

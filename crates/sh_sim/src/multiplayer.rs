@@ -269,6 +269,12 @@ pub enum PlayerCommand {
         a: [i32; 2],
         b: [i32; 2],
     },
+    //客户端只提交框内可见的采集点；服务端仍复核归属，并继续处理同框资源堆。
+    MarkHarvestSelection {
+        a: [i32; 2],
+        b: [i32; 2],
+        node_ids: Vec<u32>,
+    },
     CreateStockpileRect {
         a: [i32; 2],
         b: [i32; 2],

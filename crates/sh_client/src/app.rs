@@ -176,6 +176,7 @@ struct RunningState {
     draft_drag: Option<draft_drag::Drag>,
     last_draft_click: Option<(Instant, IVec3, IVec3, Vec2)>,
     mine_brush_width: i32,
+    mine_vertical_offset: i32,
     right_dragging: bool,
     right_drag_dist: f32,
     middle_dragging: bool,
@@ -308,6 +309,7 @@ impl GameApp {
             draft_drag: None,
             last_draft_click: None,
             mine_brush_width: 1,
+            mine_vertical_offset: 0,
             right_dragging: false,
             right_drag_dist: 0.0,
             middle_dragging: false,
@@ -1000,11 +1002,13 @@ fn finish_left_drag(state: &mut RunningState, assets: &AssetDatabase) {
             });
         }
         ToolMode::Harvest => {
+            let node_ids = state.harvest_nodes_visible_in_rect(a, b, area.min.y);
             dispatch_player_command(
                 state,
-                PlayerCommand::MarkHarvestRect {
+                PlayerCommand::MarkHarvestSelection {
                     a: a.to_array(),
                     b: b.to_array(),
+                    node_ids,
                 },
             );
         }

@@ -909,6 +909,29 @@ impl GameWorld {
         marked + self.order_piles_in_rect(Some(owner), a, b, true)
     }
 
+    //按客户端提交的可见节点标记采集，避免框选把悬崖另一侧的资源一起选中。
+    pub fn mark_harvest_nodes(&mut self, owner: u8, node_ids: &[u32]) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        let mut marked = 0usize;
+        for &id in node_ids {
+            if !seen.insert(id) { continue; }
+            let Some(i) = self.harvest_index.ids.get(id) else { continue };
+            let node = &mut self.harvest_nodes[i];
+            if node.can_harvest(&self.resources) && node.harvest_owner.is_none() {
+                self.harvest_index.set_marked(node, Some(owner));
+                marked += 1;
+            }
+        }
+        self.labor_requests[owner as usize].harvest += marked;
+        marked
+    }
+
+    //只标记客户端确认可见的采集点，同时保留同框资源堆的整堆开封。
+    pub fn mark_harvest_selection(&mut self, owner: u8, a: IVec2, b: IVec2, node_ids: &[u32]) -> usize {
+        let marked = self.mark_harvest_nodes(owner, node_ids);
+        marked + self.order_piles_in_rect(Some(owner), a, b, true)
+    }
+
     // 框选取消采集指令
     pub fn cancel_orders_rect(&mut self, owner: Option<u8>, a: IVec2, b: IVec2) -> usize {
         let min_x = a.x.min(b.x);

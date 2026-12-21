@@ -325,13 +325,27 @@ impl RunningState {
                     ToolMode::Cancel => [180, 180, 180],
                     _ => [82, 193, 255],
                 };
-                marks.ground(
-                    min,
-                    max,
-                    (area.max.y + 1) as f32 + 0.004,
-                    15,
-                    Paint::new(rgb, 32, 255, 0.2),
-                );
+                if self.tool == ToolMode::Harvest {
+                    //采集框只绘制当前平面的实体地面格，崖沿和下层空地不显示选框。
+                    map_marks::zone_preview(
+                        &mut marks,
+                        min,
+                        max,
+                        Paint::new(rgb, 32, 255, 0.2),
+                        |x, z| {
+                            (self.world.terrain.surface_y(x, z) == Some(area.min.y))
+                                .then_some(area.min.y + 1)
+                        },
+                    );
+                } else {
+                    marks.ground(
+                        min,
+                        max,
+                        (area.max.y + 1) as f32 + 0.004,
+                        15,
+                        Paint::new(rgb, 32, 255, 0.2),
+                    );
+                }
             }
             _ => {}
         }

@@ -158,15 +158,19 @@ impl RunningState {
             MouseScrollDelta::LineDelta(_, y) => y,
             MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.02,
         };
-        if self.tool == ToolMode::MineCustom && scroll != 0.0
-            && (held(&self.keys_down, Hold::MineWidth) || held(&self.keys_down, Hold::MineDepth))
+        if matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom)
+            && scroll != 0.0
+            && held(&self.keys_down, Hold::MineDepth)
         {
             let step = scroll.signum() as i32;
-            if held(&self.keys_down, Hold::MineDepth) {
+            if self.tool == ToolMode::MineCustom && held(&self.keys_down, Hold::MineWidth) {
                 self.ui_state.mine_custom_depth = (self.ui_state.mine_custom_depth + step).clamp(1, 8);
             } else {
-                self.mine_brush_width = (self.mine_brush_width + step).clamp(1, 8);
+                self.mine_vertical_offset = (self.mine_vertical_offset + step).clamp(-128, 128);
             }
+        } else if self.tool == ToolMode::MineCustom && scroll != 0.0 && held(&self.keys_down, Hold::MineWidth) {
+            let step = scroll.signum() as i32;
+            self.mine_brush_width = (self.mine_brush_width + step).clamp(1, 8);
         } else {
             self.camera.zoom(scroll);
         }

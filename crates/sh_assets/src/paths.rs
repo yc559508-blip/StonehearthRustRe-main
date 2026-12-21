@@ -46,11 +46,20 @@ impl AssetPaths {
         Ok(path)
     }
 
-    //启动时只解析一次，后续重载沿用相同的主包和同目录的扩展包。
+    //启动时只解析一次。命令行显式覆盖优先，其次优先本目录自带媒体，
+    //避免外部安装或环境变量改变同一份项目的资源内容。
     pub fn resolve(root: PathBuf, cli: Option<PathBuf>) -> Result<Self> {
-        let (source, explicit) = if let Some(path) = cli {
-            (lang::tr("assets.paths.command_line_game_assets"), Some(path))
-        } else if let Some(path) = std::env::var_os("STONEHEARTH_STEAM_DIR") {
+        if let Some(path) = cli {
+            let source = lang::tr("assets.paths.command_line_game_assets");
+            let pack = resolve_pack(&path).ok_or_else(|| AssetError::Mount(lang::trf("assets.paths.specified_path_invalid_provides_installation", &[format_args!("{source}"), format_args!("{}", path.display())])))?;
+            log::info!("{}", lang::trf("assets.paths.use_specified_read_only_resource", &[format_args!("{source}"), format_args!("{}", pack.display())]));
+            return Ok(Self { root, game_pack: Some(pack) });
+        }
+        if root.join("assets/base/data/rigs").is_dir() {
+            log::info!("{}", lang::tr("assets.paths.basic_catalogue_projects_using_machine"));
+            return Ok(Self { root, game_pack: None });
+        }
+        let (source, explicit) = if let Some(path) = std::env::var_os("STONEHEARTH_STEAM_DIR") {
             (lang::tr("assets.paths.environmental_variable_stonehearth_steam_dir"), Some(PathBuf::from(path)))
         } else {
             ("asset_paths.json", configured_path(&root)?)
@@ -63,8 +72,6 @@ impl AssetPaths {
             let pack = detect_game_pack();
             if let Some(path) = &pack {
                 log::info!("{}", lang::trf("assets.paths.automatically_find_read_only_resource", &[format_args!("{}", path.display())]));
-            } else if root.join("assets/base/data/rigs").is_dir() {
-                log::info!("{}", lang::tr("assets.paths.basic_catalogue_projects_using_machine"));
             } else {
                 return Err(AssetError::Mount(lang::tr("assets.paths.stoneheart_smod_please_configure_game").into()));
             }

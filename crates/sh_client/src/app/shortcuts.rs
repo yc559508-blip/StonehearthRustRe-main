@@ -106,6 +106,9 @@ impl RunningState {
     //吸管是临时工具，取消时回到取色前的操作。
     pub(super) fn cancel_map_tool(&mut self) {
         self.clear_marquee();
+        if matches!(self.tool, ToolMode::MineTunnel | ToolMode::MineCustom) {
+            self.mine_vertical_offset = 0;
+        }
         if self.tool.is_building_draft_tool() && self.tool != ToolMode::BuildEyedropper {
             self.ui_state.custom_build.close_drawer(crate::ui_build::BuildDrawer::Materials);
         }
@@ -185,6 +188,9 @@ impl RunningState {
     //从键盘选取地图指令。
     fn map_tool(&mut self, mode: ToolMode) {
         self.clear_marquee();
+        if !matches!(mode, ToolMode::MineTunnel | ToolMode::MineCustom) {
+            self.mine_vertical_offset = 0;
+        }
         self.ui_state.activate_tool(&mut self.tool, mode);
         self.audio.play_ui(SfxKind::UiSubmenuSelect);
     }
